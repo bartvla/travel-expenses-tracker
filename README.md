@@ -117,7 +117,7 @@ Pełna lista endpointów w sekcji [API](#api).
 
 ## Frontend
 
-Frontend to React (JavaScript, pliki `.jsx`) budowany Vite. Ma trzy ekrany: listę podróży, szczegóły wybranej podróży z jej wydatkami oraz listę alertów. Dane pobiera wyłącznie z API backendu, przez funkcje w `src/api.js`.
+Frontend to React (JavaScript, pliki `.jsx`) budowany Vite. Ma trzy ekrany: listę podróży, szczegóły wybranej podróży z jej wydatkami (z przełącznikiem na historię zmian) oraz listę alertów. Dane pobiera wyłącznie z API backendu, przez funkcje w `src/api.js`.
 
 W kontenerze obraz budowany jest dwuetapowo (`frontend/dockerfile`): najpierw `npm run build`, potem gotowe pliki trafiają do nginx. Nginx serwuje statyczny build i przekazuje żądania `/api/` na `http://backend:8000` (`frontend/nginx.conf`) — to on, a nie Vite, jest proxy w działającym stacku.
 
@@ -268,6 +268,10 @@ Przykładowy wpis po zmianie kwoty wydatku:
   }
 }
 ```
+
+### Widok historii
+
+Na ekranie podróży przycisk **Historia zmian** przełącza listę wydatków na historię podróży (`frontend/src/components/HistoryList.jsx`). Każdy wpis pokazuje akcję i rekord („usunieto wydatek #13”), autora, datę oraz zmienione pola w postaci `pole: stara → nowa`. Przy każdym wydatku jest przycisk **Usun**, więc usunięcie można sprawdzić w historii bez użycia `curl`.
 
 ### Kto zmienił
 

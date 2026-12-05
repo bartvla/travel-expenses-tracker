@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from 'react'
-import { createExpense, listExpenses } from '../api.js'
+import { createExpense, deleteExpense, listExpenses } from '../api.js'
 import ExpenseForm from './ExpenseForm.jsx'
+import HistoryList from './HistoryList.jsx'
 
 /** Drugi ekran: szczegoly podrozy i lista jej wydatkow. */
 function TripDetails({ trip, formOpen, onCloseForm, onBack, onExpenseSaved }) {
   const [expenses, setExpenses] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
 
   const loadExpenses = useCallback(async () => {
     setLoading(true)
@@ -33,6 +35,18 @@ function TripDetails({ trip, formOpen, onCloseForm, onBack, onExpenseSaved }) {
     await onExpenseSaved()
   }
 
+  async function handleDelete(expense) {
+    if (!window.confirm(`Usunac wydatek "${expense.description || 'Wydatek'}"?`)) {
+      return
+    }
+    try {
+      await deleteExpense(expense.id)
+      await loadExpenses()
+    } catch (caught) {
+      setError(caught.message)
+    }
+  }
+
   const totalSpent = expenses.reduce(
     (sum, item) => sum + Number(item.amount),
     0
@@ -40,9 +54,16 @@ function TripDetails({ trip, formOpen, onCloseForm, onBack, onExpenseSaved }) {
 
   return (
     <>
-      <div style={{ marginBottom: '1.25rem' }}>
+      <div className="toolbar">
         <button type="button" className="button-ghost" onClick={onBack}>
           ← Wszystkie podroze
+        </button>
+        <button
+          type="button"
+          className="button-ghost"
+          onClick={() => setHistoryOpen(!historyOpen)}
+        >
+          {historyOpen ? 'Wydatki' : 'Historia zmian'}
         </button>
       </div>
 
@@ -65,7 +86,9 @@ function TripDetails({ trip, formOpen, onCloseForm, onBack, onExpenseSaved }) {
         {trip.notes && <p className="notes">{trip.notes}</p>}
       </div>
 
-      {formOpen && (
+      {historyOpen && <HistoryList tripId={trip.id} refreshKey={expenses} />}
+
+      {!historyOpen && formOpen && (
         <ExpenseForm
           currency={trip.currency}
           defaultDate={trip.start_date}
@@ -77,11 +100,11 @@ function TripDetails({ trip, formOpen, onCloseForm, onBack, onExpenseSaved }) {
       {loading && <p className="muted">Wczytywanie...</p>}
       {error && <p className="error">{error}</p>}
 
-      {!loading && !error && expenses.length === 0 && (
+      {!historyOpen && !loading && !error && expenses.length === 0 && (
         <p className="muted">Brak wydatkow dla tej podrozy. Dodaj pierwszy.</p>
       )}
 
-      {expenses.length > 0 && (
+      {!historyOpen && expenses.length > 0 && (
         <ul className="list">
           {expenses.map((expense) => (
             <li key={expense.id} className="card">
@@ -93,6 +116,13 @@ function TripDetails({ trip, formOpen, onCloseForm, onBack, onExpenseSaved }) {
               </div>
               <p className="meta">
                 <span>{expense.spent_on}</span>
+                <button
+                  type="button"
+                  className="button-ghost"
+                  onClick={() => handleDelete(expense)}
+                >
+                  Usun
+                </button>
               </p>
             </li>
           ))}
