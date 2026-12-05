@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 import models
 import schemas
 from database import get_db
+from history import record, snapshot
 from routers.trips import get_trip_or_404
 
 router = APIRouter(prefix="/api", tags=["alerts"])
@@ -79,7 +80,9 @@ def acknowledge_alert(alert_id: int, db: DbSession) -> models.Alerts:
     """
     alert = get_alert_or_404(alert_id, db)
     if alert.acknowledged_at is None:
+        before = snapshot(alert)
         alert.acknowledged_at = datetime.now(UTC)
+        record(db, alert, models.ChangeAction.UPDATE, before=before)
         db.commit()
         db.refresh(alert)
     return alert
@@ -89,6 +92,7 @@ def acknowledge_alert(alert_id: int, db: DbSession) -> models.Alerts:
 def delete_alert(alert_id: int, db: DbSession) -> dict[str, int]:
     """DELETE pojedynczy alert."""
     alert = get_alert_or_404(alert_id, db)
+    record(db, alert, models.ChangeAction.DELETE)
     db.delete(alert)
     db.commit()
     return {"Succesfully deleted ID": alert_id}

@@ -175,11 +175,27 @@ Aplikacja jest jednoosobowa — nie ma kont użytkowników ani logowania. Kwoty 
 
 `observed_value` i `threshold_value` są zapisane obok siebie po to, żeby alert dał się zrozumieć bez ponownego przeliczania czegokolwiek — widać wprost „1045,00 przy progu 900,00”.
 
+#### `change_history` – historia zmian
+
+| Pole | Typ | Wymagane | Opis |
+|---|---|---|---|
+| `id` | SERIAL | tak | Klucz główny |
+| `entity_type` | ENUM | tak | Rodzaj rekordu: `trip`, `expense`, `alert` |
+| `entity_id` | INTEGER | tak | Id rekordu w jego tabeli |
+| `trip_id` | INTEGER | tak | Podróż, do której należy rekord (dla podróży — ona sama) |
+| `action` | ENUM | tak | `create`, `update`, `delete` |
+| `changed_by` | VARCHAR(80) | tak | Kto: `użytkownik` (zmiana przez API) lub `system` (alert utworzony przez regułę) |
+| `changed_at` | TIMESTAMP (UTC) | tak | Kiedy |
+| `changes` | JSONB | tak | Zmienione pola: `{"pole": {"old": …, "new": …}}` |
+
+Szczegóły w sekcji [Historia zmian](#historia-zmian).
+
 #### Relacje
 
 - Podróż ma wiele wydatków (`trips.id` → `expenses.trip_id`). Usunięcie podróży usuwa jej wydatki.
 - Podróż ma wiele alertów (`trips.id` → `alerts.trip_id`). Usunięcie podróży usuwa jej alerty.
 - Alert może wskazywać wydatek (`expenses.id` → `alerts.expense_id`). Usunięcie wydatku zeruje to wskazanie, ale alert zostaje — fakt przekroczenia progu nadal miał miejsce.
+- Wpis historii wskazuje rekord parą (`entity_type`, `entity_id`), a podróż przez `trip_id`. To powiązanie logiczne, **bez klucza obcego** — historia ma przetrwać usunięcie rekordu, którego dotyczy.
 
 ### Skrypty inicjalizujące
 
@@ -192,7 +208,7 @@ Są dwa skrypty, o różnym przeznaczeniu:
 
 Schemat tworzy `init` jeszcze przed startem backendu. Przy `--scale backend=N` repliki nie próbują więc tworzyć tabel i typów ENUM jednocześnie, a to mogłoby skończyć się błędem `duplicate key` w katalogu systemowym Postgresa.
 
-`backend/reset_db.py` odtwarza schemat od zera i wstawia dane startowe: sześć podróży wraz z ich wydatkami (14 rekordów w `expenses`), a następnie przepuszcza te wydatki przez reguły alertów, co daje 6 wierszy w `alerts`. **Kasuje wszystkie dane** — tabele są najpierw usuwane, a potem tworzone na nowo.
+`backend/reset_db.py` odtwarza schemat od zera i wstawia dane startowe: sześć podróży wraz z ich wydatkami (14 rekordów w `expenses`), a następnie przepuszcza te wydatki przez reguły alertów, co daje 6 wierszy w `alerts`. Alerty utworzone przy tym przez reguły trafiają do `change_history` z autorem `system`; podróże i wydatki z danych startowych nie mają wpisów historii. **Kasuje wszystkie dane** — tabele są najpierw usuwane, a potem tworzone na nowo.
 
 Uruchomienie w kontenerze backendu (baza nie ma opublikowanego portu, więc z hosta jest nieosiągalna):
 
@@ -220,16 +236,68 @@ Wszystkie ścieżki mają prefiks `/api`.
 | GET | `/api/trips/{trip_id}` | Jedna podróż | 200 |
 | POST | `/api/trips` | Nowa podróż | 201 |
 | PUT | `/api/trips/{trip_id}` | Nadpisanie całej podróży | 200 |
-| DELETE | `/api/trips/{trip_id}` | Usunięcie podróży wraz z jej wydatkami | 200 |
+| DELETE | `/api/trips/{trip_id}` | Usunięcie podróży wraz z jej wydatkami i alertami | 200 |
+| GET | `/api/trips/{trip_id}/history` | Historia podróży razem z jej wydatkami i alertami | 200 |
 | GET | `/api/trips/{trip_id}/expenses` | Wydatki danej podróży, od najnowszego `spent_on` | 200 |
 | POST | `/api/trips/{trip_id}/expenses` | Nowy wydatek w podróży | 201 |
 | PUT | `/api/expenses/{expense_id}` | Nadpisanie całego wydatku | 200 |
 | DELETE | `/api/expenses/{expense_id}` | Usunięcie wydatku | 200 |
+| GET | `/api/expenses/{expense_id}/history` | Historia wydatku | 200 |
 | GET | `/api/alerts` | Lista alertów; filtry `trip_id`, `rule`, `open_only` | 200 |
 | GET | `/api/alerts/{alert_id}` | Jeden alert | 200 |
 | GET | `/api/trips/{trip_id}/alerts` | Alerty danej podróży | 200 |
 | PATCH | `/api/alerts/{alert_id}/acknowledge` | Potwierdzenie (zamknięcie) alertu | 200 |
 | DELETE | `/api/alerts/{alert_id}` | Usunięcie alertu | 200 |
+
+Kody błędów wspólne dla wszystkich endpointów: **404** — rekord nie istnieje, **422** — błędne dane wejściowe (walidacja Pydantic, np. ujemna kwota, `end_date` przed `start_date`).
+
+## Historia zmian
+
+Wymaganie klienta: *„Klient chce wiedzieć kto i kiedy zmienił, dodał lub usunął każdy rekord”*.
+
+### Jak to działa
+
+Każdy endpoint zmieniający dane wywołuje `record()` z `backend/history.py` **przed** `db.commit()`. Wpis historii trafia więc do tej samej transakcji co sama zmiana — albo zapisują się oba, albo żaden.
+
+| Endpoint | Wpis w historii |
+|---|---|
+| `POST /api/trips`, `POST /api/trips/{id}/expenses` | `create` z wartościami nowego rekordu |
+| `PUT /api/trips/{id}`, `PUT /api/expenses/{id}` | `update` ze starą i nową wartością każdego zmienionego pola |
+| `PATCH /api/alerts/{id}/acknowledge` | `update` pola `acknowledged_at` |
+| `DELETE` na podróży, wydatku lub alercie | `delete` z ostatnimi wartościami rekordu |
+| alert utworzony przez regułę progową | `create`, autor `system` |
+
+Przykładowy wpis po zmianie kwoty wydatku:
+
+```json
+{
+  "entity_type": "expense", "entity_id": 15, "trip_id": 7,
+  "action": "update", "changed_by": "użytkownik", "changed_at": "2026-12-05T18:02:11Z",
+  "changes": {
+    "amount": {"old": "700.00", "new": "650.00"},
+    "description": {"old": null, "new": "Hotel"}
+  }
+}
+```
+
+### Kto zmienił
+
+Aplikacja jest jednoosobowa i nie ma logowania, więc „kto” przyjmuje dwie wartości: `użytkownik` — każda zmiana wykonana przez API, oraz `system` — alert utworzony automatycznie przez regułę progową. To wystarcza, żeby odróżnić to, co zrobił człowiek, od tego, co zrobiła aplikacja.
+
+```sh
+curl -X PUT localhost:8080/api/expenses/1 \
+  -H 'Content-Type: application/json' \
+  -d '{"amount": "99.00", "spent_on": "2026-04-12"}'
+curl localhost:8080/api/expenses/1/history
+```
+
+### Decyzje projektowe
+
+- **Jedna tabela dla wszystkich zasobów.** Rekord wskazuje para (`entity_type`, `entity_id`). Nowy zasób nie wymaga nowej tabeli historii, tylko wpisu w `_ENTITY_TYPES`.
+- **Brak klucza obcego.** `ON DELETE CASCADE` skasowałby historię razem z rekordem, a `SET NULL` zgubiłby wskazanie. Dlatego `GET …/history` działa także dla usuniętego rekordu — na górze listy jest wpis `delete`. **404** pada tylko dla id, które nigdy nie istniało.
+- **Kaskada zapisana jawnie.** Usunięcie podróży usuwa w bazie jej wydatki i alerty. Endpoint zapisuje wpis `delete` dla każdego z nich, inaczej ich historia urwałaby się bez śladu.
+- **Tylko zmienione pola.** `changes` zawiera wyłącznie pola, których wartość się zmieniła. `PUT` z identycznymi danymi też zostawia wpis (z pustym `changes`), bo wymaganie mówi o *każdej* zmianie.
+- **Historia zamiast miękkiego usuwania.** Alternatywą było oznaczanie rekordów jako usuniętych. Historia daje więcej — oprócz usunięć pokazuje też, kto i co zmienił wcześniej.
 
 ## Monitoring
 
@@ -280,10 +348,12 @@ Zapis wydatku jest **zdarzeniem**. Endpoint nie liczy niczego sam — zgłasza z
 
 ```
 POST /api/trips/1/expenses
-  → zapis wydatku
+  → INSERT wydatku + wpis historii (jeszcze bez commita)
   → process_expense_event(): dolicza sumę podróży i sumę dnia
   → każda reguła sprawdza swój próg
-  → naruszenie → INSERT do alerts + alerts_created_total++
+  → naruszenie → INSERT do alerts + wpis historii (autor „system”)
+  → COMMIT — wydatek, alerty i historia razem, w jednej transakcji
+  → alerts_created_total++ (dopiero po udanym commicie)
   → zwrot 201
 ```
 

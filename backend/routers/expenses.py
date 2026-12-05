@@ -8,6 +8,7 @@ import models
 import schemas
 from alerts import process_expense_event
 from database import get_db
+from history import record, snapshot
 from routers.trips import get_trip_or_404
 
 router = APIRouter(prefix="/api", tags=["expenses"])
@@ -33,13 +34,17 @@ def list_expenses(trip_id: int, db: DbSession) -> list[models.Expenses]:
 
 @router.post("/trips/{trip_id}/expenses", response_model=schemas.ExpenseRead, status_code=status.HTTP_201_CREATED)
 def create_expense(trip_id: int, payload: schemas.ExpenseCreate, db: DbSession) -> models.Expenses:
-    """POST nowy wydatek w ramach podrozy. Zapis zglasza zdarzenie do regul alertow."""
+    """POST nowy wydatek w ramach podrozy. Zapis zglasza zdarzenie do regul alertow.
+
+    Wydatek, wpis historii i ewentualne alerty zapisuja sie w jednej
+    transakcji - commit robi dopiero process_expense_event().
+    """
     trip = get_trip_or_404(trip_id, db)
     expense = models.Expenses(trip_id=trip_id, **payload.model_dump())
     db.add(expense)
-    db.commit()
-    db.refresh(expense)
+    record(db, expense, models.ChangeAction.CREATE)
     process_expense_event(db, trip, expense)
+    db.refresh(expense)
     return expense
 
 
@@ -47,18 +52,21 @@ def create_expense(trip_id: int, payload: schemas.ExpenseCreate, db: DbSession) 
 def replace_expense(expense_id: int, payload: schemas.ExpenseCreate, db: DbSession) -> models.Expenses:
     """PUT nadpisuje caly wydatek. Zmiana kwoty tez jest zdarzeniem dla regul."""
     expense = get_expense_or_404(expense_id, db)
+    before = snapshot(expense)
     for field, value in payload.model_dump().items():
         setattr(expense, field, value)
-    db.commit()
-    db.refresh(expense)
+    record(db, expense, models.ChangeAction.UPDATE, before=before)
+    db.flush()  # reguly licza sumy zapytaniem SQL - musza widziec nowa kwote
     process_expense_event(db, expense.trip, expense)
+    db.refresh(expense)
     return expense
 
 
 @router.delete("/expenses/{expense_id}", status_code=200)
 def delete_expense(expense_id: int, db: DbSession) -> dict[str, int]:
-    """DELETE pojedynczy wydatek."""
+    """DELETE pojedynczy wydatek. Usuniete wartosci zostaja w historii."""
     expense = get_expense_or_404(expense_id, db)
+    record(db, expense, models.ChangeAction.DELETE)
     db.delete(expense)
     db.commit()
     return {"Succesfully deleted ID": expense_id}

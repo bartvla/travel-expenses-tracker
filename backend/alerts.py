@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 import models
+from history import SYSTEM, record
 from metrics import alerts_created_total
 
 CENTS = Decimal("0.01")
@@ -202,16 +203,20 @@ def _store(
 
     alert = db.scalars(stmt).first()
     if alert is not None:
-        alerts_created_total.labels(
-            rule=violation.rule.value, severity=violation.severity.value
-        ).inc()
+        # Alert tworzy aplikacja, nie uzytkownik - w historii jako "system".
+        record(db, alert, models.ChangeAction.CREATE, actor=SYSTEM)
     return alert
 
 
 def process_expense_event(
     db: Session, trip: models.Trips, expense: models.Expenses
 ) -> list[models.Alerts]:
-    """Przepuszcza zdarzenie przez wszystkie reguly i zapisuje naruszenia."""
+    """Przepuszcza zdarzenie przez wszystkie reguly i zapisuje naruszenia.
+
+    Robi commit calej transakcji - takze niezatwierdzonego jeszcze wydatku
+    i wpisu historii, ktore przygotowal endpoint. Licznik metryki rosnie
+    dopiero po udanym commicie, wiec nie liczy alertow wycofanych z bazy.
+    """
     event = _build_event(db, trip, expense)
 
     created: list[models.Alerts] = []
@@ -224,4 +229,8 @@ def process_expense_event(
             created.append(alert)
 
     db.commit()
+    for alert in created:
+        alerts_created_total.labels(
+            rule=alert.rule.value, severity=alert.severity.value
+        ).inc()
     return created
