@@ -54,3 +54,25 @@ export function createExpense(tripId, payload) {
     body: JSON.stringify(payload),
   })
 }
+
+/** Alerty. Filtry odpowiadaja parametrom zapytania endpointu GET /api/alerts. */
+export function listAlerts({ tripId, rule, openOnly } = {}) {
+  const query = new URLSearchParams()
+
+  if (tripId !== undefined) {
+    query.set('trip_id', tripId)
+  }
+  if (rule) {
+    query.set('rule', rule)
+  }
+  if (openOnly) {
+    query.set('open_only', 'true')
+  }
+
+  const suffix = query.toString() ? `?${query}` : ''
+  return request(`/alerts${suffix}`)
+}
+
+export function acknowledgeAlert(alertId) {
+  return request(`/alerts/${alertId}/acknowledge`, { method: 'PATCH' })
+}

@@ -107,7 +107,7 @@ Pełna lista endpointów w sekcji [API](#api).
 
 ## Frontend
 
-Frontend to React (JavaScript, pliki `.jsx`) budowany Vite. Ma dwa ekrany: listę podróży i szczegóły wybranej podróży z jej wydatkami. Dane pobiera wyłącznie z API backendu, przez funkcje w `src/api.js`.
+Frontend to React (JavaScript, pliki `.jsx`) budowany Vite. Ma trzy ekrany: listę podróży, szczegóły wybranej podróży z jej wydatkami oraz listę alertów. Dane pobiera wyłącznie z API backendu, przez funkcje w `src/api.js`.
 
 W kontenerze obraz budowany jest dwuetapowo (`frontend/dockerfile`): najpierw `npm run build`, potem gotowe pliki trafiają do nginx. Nginx serwuje statyczny build i przekazuje żądania `/api/` na `http://backend:8000` (`frontend/nginx.conf`) — to on, a nie Vite, jest proxy w działającym stacku.
 
@@ -148,13 +148,32 @@ Aplikacja jest jednoosobowa — nie ma kont użytkowników ani logowania. Kwoty 
 | `description` | VARCHAR(255) | nie | Opis, np. „Kolacja” |
 | `created_at` | TIMESTAMP (UTC) | tak | Data utworzenia |
 
+#### `alerts` – alerty
+
+| Pole | Typ | Wymagane | Opis |
+|---|---|---|---|
+| `id` | SERIAL | tak | Klucz główny |
+| `trip_id` | INTEGER | tak | Podróż, klucz obcy do `trips.id` (usuwanie kaskadowe) |
+| `expense_id` | INTEGER | nie | Wydatek, który wyzwolił alert; po jego usunięciu pole przyjmuje NULL |
+| `rule` | ENUM | tak | `budget_warning`, `budget_exceeded`, `large_expense`, `daily_spike` |
+| `severity` | ENUM | tak | `info`, `warning`, `critical` |
+| `message` | VARCHAR(255) | tak | Gotowy opis dla interfejsu |
+| `observed_value` | DECIMAL(12,2) | tak | Zmierzona wartość |
+| `threshold_value` | DECIMAL(12,2) | tak | Próg, który został przekroczony |
+| `acknowledged_at` | TIMESTAMP (UTC) | nie | NULL oznacza alert otwarty |
+| `created_at` | TIMESTAMP (UTC) | tak | Data utworzenia |
+
+`observed_value` i `threshold_value` są zapisane obok siebie po to, żeby alert dał się zrozumieć bez ponownego przeliczania czegokolwiek — widać wprost „1045,00 przy progu 900,00”.
+
 #### Relacje
 
 - Podróż ma wiele wydatków (`trips.id` → `expenses.trip_id`). Usunięcie podróży usuwa jej wydatki.
+- Podróż ma wiele alertów (`trips.id` → `alerts.trip_id`). Usunięcie podróży usuwa jej alerty.
+- Alert może wskazywać wydatek (`expenses.id` → `alerts.expense_id`). Usunięcie wydatku zeruje to wskazanie, ale alert zostaje — fakt przekroczenia progu nadal miał miejsce.
 
 ### Skrypt inicjalizujący
 
-`backend/reset_db.py` odtwarza schemat od zera i wstawia dane startowe: pięć podróży wraz z ich wydatkami (11 rekordów w `expenses`). **Kasuje wszystkie dane** — tabele są najpierw usuwane, a potem tworzone na nowo.
+`backend/reset_db.py` odtwarza schemat od zera i wstawia dane startowe: sześć podróży wraz z ich wydatkami (14 rekordów w `expenses`), a następnie przepuszcza te wydatki przez reguły alertów, co daje 6 wierszy w `alerts`. **Kasuje wszystkie dane** — tabele są najpierw usuwane, a potem tworzone na nowo.
 
 Uruchomienie w kontenerze backendu (baza nie ma opublikowanego portu, więc z hosta jest nieosiągalna):
 
@@ -187,6 +206,11 @@ Wszystkie ścieżki mają prefiks `/api`.
 | POST | `/api/trips/{trip_id}/expenses` | Nowy wydatek w podróży | 201 |
 | PUT | `/api/expenses/{expense_id}` | Nadpisanie całego wydatku | 200 |
 | DELETE | `/api/expenses/{expense_id}` | Usunięcie wydatku | 200 |
+| GET | `/api/alerts` | Lista alertów; filtry `trip_id`, `rule`, `open_only` | 200 |
+| GET | `/api/alerts/{alert_id}` | Jeden alert | 200 |
+| GET | `/api/trips/{trip_id}/alerts` | Alerty danej podróży | 200 |
+| PATCH | `/api/alerts/{alert_id}/acknowledge` | Potwierdzenie (zamknięcie) alertu | 200 |
+| DELETE | `/api/alerts/{alert_id}` | Usunięcie alertu | 200 |
 
 ## Monitoring
 
@@ -199,6 +223,7 @@ Metryki zbiera **Prometheus**, a wykresy rysuje **Grafana**. Obie usługi startu
 | `http_requests_total{handler,method,status}` | Counter | Łączna liczba żądań. Licznik tylko rośnie, więc sama wartość niewiele mówi — sens ma dopiero `rate()`, czyli liczba żądań na sekundę |
 | `http_request_duration_seconds{handler,method}` | Histogram | Czas odpowiedzi w koszykach; z koszyków `histogram_quantile()` wylicza percentyle |
 | `http_request_size_bytes`, `http_response_size_bytes` | Summary | Rozmiary żądań i odpowiedzi |
+| `alerts_created_total{rule,severity}` | Counter | Liczba zapisanych alertów (patrz [Alerty](#alerty)) |
 
 Etykieta `handler` zawiera **wzorzec ścieżki** (`/api/trips/{trip_id}`), a nie konkretne id. Gdyby trafiało tam `/api/trips/7`, każda podróż tworzyłaby osobną serię czasową i liczba serii rosłaby w nieskończoność.
 
@@ -212,18 +237,86 @@ docker compose exec prometheus wget -qO- http://backend:8000/metrics | head -40
 
 ### Panele dashboardu
 
-Dashboard **Travel Expenses – backend** jest dostępny w Grafanie od razu po starcie. Ma dwa panele:
+Dashboard **Travel Expenses – backend** jest dostępny w Grafanie od razu po starcie. Ma trzy panele:
 
 | Panel | Zapytanie PromQL | Co pokazuje |
 |---|---|---|
 | Żądania na sekundę wg endpointu | `sum by (handler) (rate(http_requests_total{job="backend"}[1m]))` | Natężenie ruchu na każdym endpoincie, uśrednione z ostatniej minuty |
 | Czas odpowiedzi p95 wg endpointu | `histogram_quantile(0.95, sum by (le, handler) (rate(http_request_duration_seconds_bucket{job="backend"}[5m])))` | 95. percentyl czasu odpowiedzi — 95% żądań jest obsłużonych szybciej niż pokazana wartość |
+| Alerty wg reguły | `sum by (rule) (increase(alerts_created_total[5m]))` | Ile alertów każdej reguły przybyło w oknie czasowym |
 
 Świeżo uruchomiony dashboard jest pusty, bo `rate()` potrzebuje co najmniej dwóch odczytów w oknie czasowym. Żeby zobaczyć dane, trzeba wygenerować ruch i odczekać kilkanaście sekund:
 
 ```sh
 for i in $(seq 1 200); do curl -s -o /dev/null localhost:8080/api/trips; sleep 0.3; done
 ```
+
+## Alerty
+
+Backend wykrywa nietypowe wydatki regułami progowymi i zapisuje je jako alerty. Nie ma tu uczenia maszynowego ani statystyki — to jawne, czytelne progi liczone względem budżetu podróży.
+
+### Jak to działa
+
+Zapis wydatku jest **zdarzeniem**. Endpoint nie liczy niczego sam — zgłasza zdarzenie do silnika reguł w `backend/alerts.py`:
+
+```
+POST /api/trips/1/expenses
+  → zapis wydatku
+  → process_expense_event(): dolicza sumę podróży i sumę dnia
+  → każda reguła sprawdza swój próg
+  → naruszenie → INSERT do alerts + alerts_created_total++
+  → zwrot 201
+```
+
+Ocena jest synchroniczna, w tym samym żądaniu — bez kolejki i bez brokera. Dzięki temu efekt jest natychmiastowy i deterministyczny: dodajesz wydatek, odświeżasz ekran alertów, alert tam jest. To samo dzieje się przy `PUT /api/expenses/{id}`, bo zmiana kwoty też może przekroczyć próg.
+
+Dodanie nowej reguły sprowadza się do dopisania funkcji i wciągnięcia jej na listę `RULES` — endpointy zostają nietknięte.
+
+### Reguły
+
+| Reguła | Warunek | Waga | Zmienna środowiskowa |
+|---|---|---|---|
+| `budget_warning` | suma wydatków ≥ 80% budżetu | `warning` | `ALERT_BUDGET_WARN_RATIO` |
+| `budget_exceeded` | suma wydatków > 100% budżetu | `critical` | `ALERT_BUDGET_RATIO` |
+| `large_expense` | pojedynczy wydatek > 40% budżetu | `warning` | `ALERT_LARGE_EXPENSE_SHARE` |
+| `daily_spike` | wydatki z jednego dnia > 3 × (budżet ÷ długość podróży) | `warning` | `ALERT_DAILY_SPIKE_FACTOR` |
+
+Progi są konfigurowane zmiennymi środowiskowymi i mają wartości domyślne wpisane w `compose.yaml`, więc `.env` jest w tej części opcjonalny.
+
+Dwie reguły budżetowe wykluczają się nawzajem — przekroczenie ma pierwszeństwo przed ostrzeżeniem, więc jeden wydatek nie wygeneruje obu naraz. Podróże bez ustawionego `budget` są pomijane przez wszystkie reguły, bo nie ma od czego liczyć progu. `daily_spike` wymaga dodatkowo `end_date`, bez którego nie da się wyznaczyć długości podróży.
+
+### Deduplikacja
+
+Bez zabezpieczenia każdy kolejny wydatek po przekroczeniu budżetu tworzyłby nowy alert tej samej reguły. Pilnuje tego **częściowy indeks unikalny** na tabeli `alerts`:
+
+```sql
+CREATE UNIQUE INDEX uq_alerts_open_per_rule
+    ON alerts (trip_id, rule) WHERE acknowledged_at IS NULL;
+```
+
+Dla danej podróży może istnieć tylko jeden **niepotwierdzony** alert z danej reguły; zapis idzie przez `INSERT ... ON CONFLICT DO NOTHING`. Potwierdzenie alertu wypełnia `acknowledged_at`, wiersz wypada z indeksu i ta sama reguła może zadziałać ponownie.
+
+Ograniczenie stoi w bazie, a nie w kodzie, i to jest istotne: przy `docker compose up --scale backend=N` sprawdzenie „czy taki alert już istnieje” wykonane w Pythonie przegrywa wyścig między równoległymi żądaniami trafiającymi na różne repliki. Baza jest jedynym wspólnym punktem synchronizacji.
+
+### Widok alertów
+
+Trzeci ekran frontendu, dostępny przyciskiem **Alerty** w pasku górnym. Przycisk pokazuje liczbę otwartych alertów. Lista ma przełącznik „tylko otwarte” i przycisk *Potwierdź* przy każdym otwartym alercie; potwierdzone zostają widoczne, ale są wyszarzone i opatrzone datą.
+
+### Metryka i panel
+
+Licznik `alerts_created_total{rule,severity}` rośnie przy każdym zapisanym alercie, a panel **Alerty wg reguły** rysuje `sum by (rule) (increase(alerts_created_total[5m]))`.
+
+Świadomie nie ma tu wskaźnika typu Gauge z liczbą otwartych alertów czytaną z bazy. Przy kilku replikach backendu każda zgłaszałaby tę samą liczbę z tej samej bazy, więc `sum()` w PromQL pokazałby wynik przemnożony przez liczbę replik. Licznik jest od tego wolny — każda replika zlicza własne zapisy, a `sum()` je składa. Liczbę otwartych alertów frontend bierze z `GET /api/alerts?open_only=true`.
+
+Alerty utworzone przez `reset_db.py` **nie zwiększają** tego licznika: skrypt działa jako osobny proces, z własnym rejestrem metryk, który znika razem z nim. W bazie te alerty są, ale panel w Grafanie zaczyna się wypełniać dopiero od ruchu przez API. Jest to zgodne z tym, co licznik ma mierzyć — aktywność działającej aplikacji, a nie zasiew bazy.
+
+### Dane startowe
+
+`backend/reset_db.py` po wstawieniu podróży i wydatków przepuszcza je przez te same reguły, co działająca aplikacja — alerty nie są wpisane na sztywno. Na danych startowych powstaje **6 alertów** pokrywających wszystkie cztery reguły.
+
+### Skalowanie a zbieranie metryk
+
+Konfiguracja Prometheusa używa `dns_sd_configs` zamiast `static_configs`. Przy `--scale backend=N` nazwa `backend` ma w sieci compose N rekordów A; `static_configs` odpytywałoby tylko jedną, przypadkową replikę, więc alerty wygenerowane przez pozostałe nie trafiłyby na wykres. Z wykrywaniem przez DNS Prometheus sam znajduje wszystkie repliki i odświeża listę co 10 sekund. Stan celów widać na http://localhost:9090/targets.
 
 ## wymagania dot. backendu (ujawniane KM1):
 
@@ -259,3 +352,10 @@ for i in $(seq 1 200); do curl -s -o /dev/null localhost:8080/api/trips; sleep 0
 - endpoint `/metrics` na backendzie
 - scrape metryk backendu przez Prometheusa
 - dashboard w Grafanie z min. 2 panelami
+
+## wymagania dot. alertów (ujawniane KM4):
+
+- strumień zdarzeń: zapis wydatku zgłasza zdarzenie do silnika reguł
+- prosta reguła progowa: cztery reguły liczone względem budżetu podróży
+- zapis alertów w osobnej tabeli `alerts` powiązanej z `trips` i `expenses`
+- widok alertów: trzeci ekran frontendu oraz panel w Grafanie
