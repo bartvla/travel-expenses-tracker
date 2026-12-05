@@ -1,29 +1,15 @@
-# Konfiguracja Prometheusa.
-# Prometheus sam odpytuje (scrape) endpointy /metrics - uslugi niczego nie wysylaja.
+# Prometheus sam odpytuje (scrape) backend:8000/metrics co 10 s - backend niczego nie wysyla.
 global:
-  scrape_interval: 10s      # jak czesto odpytywac cele
-  scrape_timeout: 5s
-  evaluation_interval: 15s
+  scrape_interval: 10s
 
 scrape_configs:
-  # Metryki HTTP backendu FastAPI.
-  # Wykrywanie celow przez DNS, a nie static_configs: przy "docker compose up
-  # --scale backend=N" nazwa "backend" ma N rekordow A, a static_configs
-  # odpytywaloby tylko jedna, przypadkowa replike. Z dns_sd_configs Prometheus
-  # sam znajduje wszystkie i odswieza liste co 10 s.
   - job_name: backend
     metrics_path: /metrics
+    # Wykrywanie przez DNS, a nie static_configs: przy "docker compose up
+    # --scale backend=N" nazwa "backend" ma N adresow IP i Prometheus odpytuje
+    # kazda replike. static_configs trafialoby w jedna, przypadkowa.
     dns_sd_configs:
       - names: ["backend"]
         type: A
         port: 8000
         refresh_interval: 10s
-    relabel_configs:
-      - target_label: service
-        replacement: travel-expenses-backend
-
-  # Prometheus zbiera rowniez metryki o samym sobie - przydatne do sprawdzenia,
-  # czy scrape w ogole dziala.
-  - job_name: prometheus
-    static_configs:
-      - targets: ["localhost:9090"]

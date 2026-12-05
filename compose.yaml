@@ -52,11 +52,8 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_URL: *database-url
-      # Progi regul alertow. Wartosci po :- sa domyslne, wiec .env jest opcjonalny.
-      ALERT_BUDGET_WARN_RATIO: ${ALERT_BUDGET_WARN_RATIO:-0.8}
+      # Prog alertu jako ulamek budzetu podrozy (1.0 = caly budzet).
       ALERT_BUDGET_RATIO: ${ALERT_BUDGET_RATIO:-1.0}
-      ALERT_LARGE_EXPENSE_SHARE: ${ALERT_LARGE_EXPENSE_SHARE:-0.4}
-      ALERT_DAILY_SPIKE_FACTOR: ${ALERT_DAILY_SPIKE_FACTOR:-3.0}
       REDIS_URL: redis://redis:6379/0
     networks:
       - frontend-net

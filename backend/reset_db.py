@@ -4,7 +4,7 @@ from decimal import Decimal
 from sqlalchemy import select
 
 import models
-from alerts import process_expense_event
+from alerts import check_budget
 from database import Base, SessionLocal, engine
 
 
@@ -160,18 +160,16 @@ def seed_data() -> None:
 
 
 def evaluate_seeded_expenses() -> int:
-    """Przepuszcza dane startowe przez reguly alertow.
+    """Sprawdza regule alertu na danych startowych.
 
-    Alerty powstaja z tych samych regul co w dzialajacej aplikacji - nie sa
-    wpisane na sztywno. Dzieki temu ekran alertow nie jest pusty zaraz po
-    zaseedowaniu bazy.
+    Alerty powstaja z tej samej reguly co w dzialajacej aplikacji - nie sa
+    wpisane na sztywno. Dzieki temu ekran alertow nie jest pusty od razu.
     """
-    created = 0
     with SessionLocal() as session:
-        stmt = select(models.Expenses).order_by(models.Expenses.id)
-        for expense in session.scalars(stmt):
-            created += len(process_expense_event(session, expense.trip, expense))
-    return created
+        trips = session.scalars(select(models.Trips)).all()
+        created = [check_budget(session, trip) for trip in trips]
+        session.commit()
+    return sum(alert is not None for alert in created)
 
 
 if __name__ == "__main__":

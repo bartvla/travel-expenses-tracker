@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 import models
 import schemas
-from alerts import process_expense_event
+from alerts import check_budget
 from database import get_db
 from history import record, snapshot
 from routers.trips import get_trip_or_404
@@ -34,30 +34,30 @@ def list_expenses(trip_id: int, db: DbSession) -> list[models.Expenses]:
 
 @router.post("/trips/{trip_id}/expenses", response_model=schemas.ExpenseRead, status_code=status.HTTP_201_CREATED)
 def create_expense(trip_id: int, payload: schemas.ExpenseCreate, db: DbSession) -> models.Expenses:
-    """POST nowy wydatek w ramach podrozy. Zapis zglasza zdarzenie do regul alertow.
+    """POST nowy wydatek. Zapis jest zdarzeniem dla reguly alertu (check_budget).
 
-    Wydatek, wpis historii i ewentualne alerty zapisuja sie w jednej
-    transakcji - commit robi dopiero process_expense_event().
+    Wydatek, wpis historii i ewentualny alert zapisuja sie w jednej transakcji.
     """
     trip = get_trip_or_404(trip_id, db)
     expense = models.Expenses(trip_id=trip_id, **payload.model_dump())
     db.add(expense)
     record(db, expense, models.ChangeAction.CREATE)
-    process_expense_event(db, trip, expense)
+    check_budget(db, trip)
+    db.commit()
     db.refresh(expense)
     return expense
 
 
 @router.put("/expenses/{expense_id}", response_model=schemas.ExpenseRead)
 def replace_expense(expense_id: int, payload: schemas.ExpenseCreate, db: DbSession) -> models.Expenses:
-    """PUT nadpisuje caly wydatek. Zmiana kwoty tez jest zdarzeniem dla regul."""
+    """PUT nadpisuje caly wydatek. Zmiana kwoty tez moze przekroczyc budzet."""
     expense = get_expense_or_404(expense_id, db)
     before = snapshot(expense)
     for field, value in payload.model_dump().items():
         setattr(expense, field, value)
     record(db, expense, models.ChangeAction.UPDATE, before=before)
-    db.flush()  # reguly licza sumy zapytaniem SQL - musza widziec nowa kwote
-    process_expense_event(db, expense.trip, expense)
+    check_budget(db, expense.trip)
+    db.commit()
     db.refresh(expense)
     return expense
 
