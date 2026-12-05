@@ -13,7 +13,9 @@ Tylko do pracy nad kodem poza kontenerami:
 
 ## Konfiguracja
 
-Przed pierwszym uruchomieniem utwórz plik `.env` na podstawie szablonu i ustaw w nim własne hasło:
+Plik `.env` jest **opcjonalny**. Każda zmienna w `compose.yaml` ma wartość domyślną (składnia `${ZMIENNA:-domyślna}`), więc stack startuje z czystego klonu bez żadnej konfiguracji. Domyślne dane logowania to `admin` / `change_me` — zarówno do bazy, jak i do Grafany.
+
+Żeby ustawić własne hasła lub progi alertów, utwórz `.env` na podstawie szablonu:
 
 ```sh
 cp .env.example .env
@@ -30,13 +32,21 @@ Hasło występuje w `.env` dwa razy — osobno w `POSTGRES_PASSWORD` i wewnątrz
 
 ## Uruchomienie
 
-Cała aplikacja — baza, backend i frontend — startuje jedną komendą z katalogu głównego repozytorium:
+Cała aplikacja — baza, backend, frontend i monitoring — startuje jedną komendą z katalogu głównego repozytorium, bez żadnych kroków ręcznych:
 
 ```sh
 docker compose up -d
 ```
 
-Sprawdzenie, czy wszystkie trzy kontenery wstały:
+Kolejność startu wymuszają `depends_on`:
+
+```
+db (healthy) → init (zakończony z kodem 0) → backend (healthy) → frontend, prometheus → grafana
+```
+
+`init` to jednorazowy kontener z obrazu backendu, który uruchamia `init_db.py`: tworzy brakujące tabele i — tylko jeśli baza jest pusta — wstawia dane startowe. Potem kończy pracę, a w `docker compose ps -a` widać go jako `Exited (0)`. Przy kolejnych `docker compose up` widzi istniejące dane i niczego nie dopisuje.
+
+Sprawdzenie, czy kontenery wstały:
 
 ```sh
 docker compose ps
@@ -171,7 +181,16 @@ Aplikacja jest jednoosobowa — nie ma kont użytkowników ani logowania. Kwoty 
 - Podróż ma wiele alertów (`trips.id` → `alerts.trip_id`). Usunięcie podróży usuwa jej alerty.
 - Alert może wskazywać wydatek (`expenses.id` → `alerts.expense_id`). Usunięcie wydatku zeruje to wskazanie, ale alert zostaje — fakt przekroczenia progu nadal miał miejsce.
 
-### Skrypt inicjalizujący
+### Skrypty inicjalizujące
+
+Są dwa skrypty, o różnym przeznaczeniu:
+
+| Skrypt | Kiedy działa | Czy kasuje dane |
+|---|---|---|
+| `backend/init_db.py` | automatycznie, jako usługa `init` przy każdym `docker compose up` | nie — dane startowe wstawia tylko do pustej bazy |
+| `backend/reset_db.py` | ręcznie, gdy chcesz wrócić do stanu początkowego | **tak** |
+
+Schemat tworzy `init` jeszcze przed startem backendu. Przy `--scale backend=N` repliki nie próbują więc tworzyć tabel i typów ENUM jednocześnie, a to mogłoby skończyć się błędem `duplicate key` w katalogu systemowym Postgresa.
 
 `backend/reset_db.py` odtwarza schemat od zera i wstawia dane startowe: sześć podróży wraz z ich wydatkami (14 rekordów w `expenses`), a następnie przepuszcza te wydatki przez reguły alertów, co daje 6 wierszy w `alerts`. **Kasuje wszystkie dane** — tabele są najpierw usuwane, a potem tworzone na nowo.
 
