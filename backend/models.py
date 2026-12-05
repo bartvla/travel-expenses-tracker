@@ -8,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    JSON,
     Index,
     Numeric,
     String,
@@ -15,6 +16,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from database import Base
@@ -133,3 +135,55 @@ class Alerts(Base):
 
     trip: Mapped["Trips"] = relationship()
     expense: Mapped["Expenses | None"] = relationship()
+
+
+class EntityType(enum.StrEnum):
+    """Rodzaj rekordu, ktorego dotyczy wpis historii."""
+
+    TRIP = "trip"
+    EXPENSE = "expense"
+    ALERT = "alert"
+
+
+class ChangeAction(enum.StrEnum):
+    """Co stalo sie z rekordem."""
+
+    CREATE = "create"
+    UPDATE = "update"
+    DELETE = "delete"
+
+
+class ChangeHistory(Base):
+    """Historia zmian: kto i kiedy dodal, zmienil lub usunal rekord.
+
+    Jedna tabela dla wszystkich zasobow (asocjacja polimorficzna): rekord
+    wskazuje para (entity_type, entity_id). Celowo BEZ klucza obcego - historia
+    musi przetrwac usuniecie rekordu, a FK z ON DELETE CASCADE skasowalby ja
+    razem z nim, z SET NULL zgubilby wskazanie.
+
+    trip_id to podroz, do ktorej rekord nalezy (dla podrozy - ona sama).
+    Pozwala pokazac pelna historie podrozy razem z jej wydatkami i alertami.
+    """
+
+    __tablename__ = "change_history"
+    __table_args__ = (
+        Index("ix_change_history_entity", "entity_type", "entity_id"),
+        Index("ix_change_history_trip", "trip_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entity_type: Mapped[EntityType] = mapped_column(
+        _enum_column(EntityType, "history_entity_type")
+    )
+    entity_id: Mapped[int]
+    trip_id: Mapped[int]
+    action: Mapped[ChangeAction] = mapped_column(
+        _enum_column(ChangeAction, "history_action")
+    )
+    changed_by: Mapped[str] = mapped_column(String(80))
+    changed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    # {"pole": {"old": ..., "new": ...}} - tylko pola, ktore sie zmienily.
+    # JSONB w Postgresie; wariant JSON pozwala uruchomic testy na SQLite.
+    changes: Mapped[dict] = mapped_column(JSON().with_variant(JSONB(), "postgresql"))

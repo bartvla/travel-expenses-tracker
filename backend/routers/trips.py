@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 import models
 import schemas
 from database import get_db
+from history import record, snapshot
 
 router = APIRouter(prefix="/api/trips", tags=["trips"])
 
@@ -55,10 +56,13 @@ def get_trip(trip_id: int, db: DbSession) -> models.Trips:
 
 
 @router.post("", response_model=schemas.TripRead, status_code=status.HTTP_201_CREATED)
-def create_trip(payload: schemas.TripCreate, db: DbSession) -> models.Trips:
-    """POST nowy zasob."""
+def create_trip(
+    payload: schemas.TripCreate, db: DbSession
+) -> models.Trips:
+    """POST nowy zasob. Dodanie trafia do historii zmian."""
     trip = models.Trips(**payload.model_dump())
     db.add(trip)
+    record(db, trip, models.ChangeAction.CREATE)
     db.commit()
     db.refresh(trip)
     cache.delete(CACHE_KEY)
@@ -69,10 +73,12 @@ def create_trip(payload: schemas.TripCreate, db: DbSession) -> models.Trips:
 def replace_trip(
     trip_id: int, payload: schemas.TripCreate, db: DbSession
 ) -> models.Trips:
-    """PUT nadpisuje caly zasob."""
+    """PUT nadpisuje caly zasob. W historii laduja stare i nowe wartosci pol."""
     trip = get_trip_or_404(trip_id, db)
+    before = snapshot(trip)
     for field, value in payload.model_dump().items():
         setattr(trip, field, value)
+    record(db, trip, models.ChangeAction.UPDATE, before=before)
     db.commit()
     db.refresh(trip)
     cache.delete(CACHE_KEY)
@@ -81,8 +87,17 @@ def replace_trip(
 
 @router.delete("/{trip_id}", status_code=200)
 def delete_trip(trip_id: int, db: DbSession) -> dict[str, int]:
-    """DELETE zasob. Wydatki znikaja kaskadowo (ondelete=CASCADE)."""
+    """DELETE zasob. Wydatki i alerty znikaja kaskadowo (ondelete=CASCADE).
+
+    Kaskade wykonuje baza, wiec nikt poza tym endpointem nie wie, ze te
+    rekordy zniknely. Dlatego usuniecie kazdego z nich jest tu zapisywane
+    w historii jawnie - inaczej ich historia urwalaby sie bez wpisu "delete".
+    """
     trip = get_trip_or_404(trip_id, db)
+    alerts = db.scalars(select(models.Alerts).where(models.Alerts.trip_id == trip_id))
+    for child in [*trip.expenses, *alerts]:
+        record(db, child, models.ChangeAction.DELETE)
+    record(db, trip, models.ChangeAction.DELETE)
     db.delete(trip)
     db.commit()
     cache.delete(CACHE_KEY)

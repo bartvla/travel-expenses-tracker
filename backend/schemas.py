@@ -1,6 +1,6 @@
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Self
+from typing import Any, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -79,3 +79,19 @@ class AlertRead(BaseModel):
     @property
     def is_open(self) -> bool:
         return self.acknowledged_at is None
+
+
+class HistoryRead(BaseModel):
+    """Wpis historii zmian rekordu."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    entity_type: models.EntityType
+    entity_id: int
+    trip_id: int
+    action: models.ChangeAction
+    changed_by: str
+    changed_at: datetime
+    # {"pole": {"old": wartosc_przed, "new": wartosc_po}} - tylko zmienione pola.
+    changes: dict[str, dict[str, Any]]
