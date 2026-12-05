@@ -1,7 +1,10 @@
 from datetime import date
 from decimal import Decimal
 
+from sqlalchemy import select
+
 import models
+from alerts import process_expense_event
 from database import Base, SessionLocal, engine
 
 
@@ -66,8 +69,8 @@ def seed_data() -> None:
             start_date=date(2025, 11, 7),
             end_date=date(2025, 11, 9),
             currency="EUR",
-            budget=Decimal("600.00"),
-            notes=None,
+            budget=Decimal("290.00"),
+            notes="Ciasny budzet, wyjazd ledwo sie w nim miesci.",
             expenses=[
                 models.Expenses(
                     amount=Decimal("89.00"),
@@ -108,6 +111,32 @@ def seed_data() -> None:
             ],
         ),
         models.Trips(
+            name="Rzym na majowke",
+            destination="Wlochy",
+            start_date=date(2026, 4, 30),
+            end_date=date(2026, 5, 3),
+            currency="EUR",
+            budget=Decimal("900.00"),
+            notes="Budzet policzony zbyt optymistycznie.",
+            expenses=[
+                models.Expenses(
+                    amount=Decimal("430.00"),
+                    spent_on=date(2026, 4, 30),
+                    description="Przelot i transfer z lotniska",
+                ),
+                models.Expenses(
+                    amount=Decimal("520.00"),
+                    spent_on=date(2026, 5, 1),
+                    description="Hotel za trzy noce",
+                ),
+                models.Expenses(
+                    amount=Decimal("95.00"),
+                    spent_on=date(2026, 5, 2),
+                    description="Bilety do Koloseum",
+                ),
+            ],
+        ),
+        models.Trips(
             name="Praga sluzbowo",
             destination="Czechy",
             start_date=date(2026, 3, 2),
@@ -130,7 +159,23 @@ def seed_data() -> None:
         session.commit()
 
 
+def evaluate_seeded_expenses() -> int:
+    """Przepuszcza dane startowe przez reguly alertow.
+
+    Alerty powstaja z tych samych regul co w dzialajacej aplikacji - nie sa
+    wpisane na sztywno. Dzieki temu ekran alertow nie jest pusty zaraz po
+    zaseedowaniu bazy.
+    """
+    created = 0
+    with SessionLocal() as session:
+        stmt = select(models.Expenses).order_by(models.Expenses.id)
+        for expense in session.scalars(stmt):
+            created += len(process_expense_event(session, expense.trip, expense))
+    return created
+
+
 if __name__ == "__main__":
     reset_schema()
     seed_data()
-    print("Schemat odtworzony, dane startowe wstawione.")
+    alerts_created = evaluate_seeded_expenses()
+    print(f"Schemat odtworzony, dane startowe wstawione, alertow: {alerts_created}.")

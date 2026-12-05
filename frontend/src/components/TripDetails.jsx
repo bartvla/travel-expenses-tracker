@@ -3,7 +3,7 @@ import { createExpense, listExpenses } from '../api.js'
 import ExpenseForm from './ExpenseForm.jsx'
 
 /** Drugi ekran: szczegoly podrozy i lista jej wydatkow. */
-function TripDetails({ trip, formOpen, onCloseForm, onBack }) {
+function TripDetails({ trip, formOpen, onCloseForm, onBack, onExpenseSaved }) {
   const [expenses, setExpenses] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -29,6 +29,8 @@ function TripDetails({ trip, formOpen, onCloseForm, onBack }) {
     await createExpense(trip.id, payload)
     onCloseForm()
     await loadExpenses()
+    // Nowy wydatek mogl wyzwolic alert - odswiezamy licznik w pasku gornym.
+    await onExpenseSaved()
   }
 
   const totalSpent = expenses.reduce(

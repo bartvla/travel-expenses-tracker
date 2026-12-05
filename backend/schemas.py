@@ -4,6 +4,8 @@ from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+import models
+
 
 class TripCreate(BaseModel):
     """Dane przyjmowane w POST /api/trips oraz PUT /api/trips/{trip_id}."""
@@ -56,3 +58,24 @@ class ExpenseRead(BaseModel):
     spent_on: date
     description: str | None
     created_at: datetime
+
+
+class AlertRead(BaseModel):
+    """Alert zwracany przez API."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    trip_id: int
+    expense_id: int | None
+    rule: models.AlertRule
+    severity: models.AlertSeverity
+    message: str
+    observed_value: Decimal
+    threshold_value: Decimal
+    acknowledged_at: datetime | None
+    created_at: datetime
+
+    @property
+    def is_open(self) -> bool:
+        return self.acknowledged_at is None

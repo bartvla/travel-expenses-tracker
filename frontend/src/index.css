@@ -160,3 +160,54 @@ textarea {
   border-left: 3px solid #000;
   padding-left: 0.6rem;
 }
+
+/* Pasek gorny moze miec kilka akcji obok siebie. */
+.topbar-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.screen-title {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+/* Waznosc alertu zaznaczona grubosciami, nie kolorem - reszta UI jest czarno-biala. */
+.badge {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.1rem 0.4rem;
+  border: 1px solid #000;
+  white-space: nowrap;
+}
+
+.alert-open {
+  border-left-width: 4px;
+}
+
+/* Potwierdzony alert schodzi na drugi plan, ale zostaje widoczny. */
+.alert-done {
+  border-color: #999;
+  color: #555;
+}
+
+.alert-done .badge {
+  border-color: #999;
+}
