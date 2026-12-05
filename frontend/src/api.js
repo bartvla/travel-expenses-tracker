@@ -55,6 +55,15 @@ export function createExpense(tripId, payload) {
   })
 }
 
+export function deleteExpense(expenseId) {
+  return request(`/expenses/${expenseId}`, { method: 'DELETE' })
+}
+
+/** Historia zmian podrozy razem z jej wydatkami i alertami, od najnowszej. */
+export function getTripHistory(tripId) {
+  return request(`/trips/${tripId}/history`)
+}
+
 /** Alerty; openOnly pomija potwierdzone. */
 export function listAlerts({ openOnly = false } = {}) {
   return request(openOnly ? '/alerts?open_only=true' : '/alerts')
