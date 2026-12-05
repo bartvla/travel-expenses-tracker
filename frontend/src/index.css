@@ -188,16 +188,6 @@ textarea {
   cursor: pointer;
 }
 
-/* Waznosc alertu zaznaczona grubosciami, nie kolorem - reszta UI jest czarno-biala. */
-.badge {
-  font-size: 0.75rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding: 0.1rem 0.4rem;
-  border: 1px solid #000;
-  white-space: nowrap;
-}
-
 .alert-open {
   border-left-width: 4px;
 }
@@ -206,8 +196,4 @@ textarea {
 .alert-done {
   border-color: #999;
   color: #555;
-}
-
-.alert-done .badge {
-  border-color: #999;
 }

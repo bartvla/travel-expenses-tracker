@@ -67,18 +67,9 @@ class AlertRead(BaseModel):
 
     id: int
     trip_id: int
-    expense_id: int | None
-    rule: models.AlertRule
-    severity: models.AlertSeverity
     message: str
-    observed_value: Decimal
-    threshold_value: Decimal
     acknowledged_at: datetime | None
     created_at: datetime
-
-    @property
-    def is_open(self) -> bool:
-        return self.acknowledged_at is None
 
 
 class HistoryRead(BaseModel):
