@@ -254,5 +254,67 @@ def test_put_validation_and_cascade_delete():
         == 404
     )
 
-# TODO:
-# def test_history_entry_on_change():
+def test_history_endpoints_and_errors():
+    assert client.get("/api/trips/9999/history").status_code == 404
+    assert client.get("/api/expenses/9999/history").status_code == 404
+
+    trip_id = client.post(
+        "/api/trips",
+        json={"name": "Oslo", "start_date": "2026-08-01", "currency": "NOK"},
+    ).json()["id"]
+
+    expense_id = client.post(
+        f"/api/trips/{trip_id}/expenses",
+        json={"amount": "100.00", "spent_on": "2026-08-01", "description": "Bilet"},
+    ).json()["id"]
+
+    client.put(
+        f"/api/expenses/{expense_id}",
+        json={"amount": "120.00", "spent_on": "2026-08-01", "description": "Bilet"},
+    )
+    client.delete(f"/api/expenses/{expense_id}")
+
+    exp_hist_res = client.get(f"/api/expenses/{expense_id}/history")
+    assert exp_hist_res.status_code == 200
+    exp_hist = exp_hist_res.json()
+    assert [entry["action"] for entry in exp_hist] == ["delete", "update", "create"]
+    assert exp_hist[1]["changes"]["amount"] == {"old": "100.00", "new": "120.00"}
+
+    trip_hist_res = client.get(f"/api/trips/{trip_id}/history")
+    assert trip_hist_res.status_code == 200
+    assert len(trip_hist_res.json()) == 4
+
+def test_alerts_and_acknowledge():
+    assert client.patch("/api/alerts/9999/acknowledge").status_code == 404
+
+    trip_id = client.post(
+        "/api/trips",
+        json={
+            "name": "Paryż",
+            "start_date": "2026-09-01",
+            "currency": "EUR",
+            "budget": "500.00",
+        },
+    ).json()["id"]
+
+    client.post(
+        f"/api/trips/{trip_id}/expenses",
+        json={"amount": "300.00", "spent_on": "2026-09-01", "description": "Lot"},
+    )
+    assert client.get("/api/alerts").json() == []
+
+    client.post(
+        f"/api/trips/{trip_id}/expenses",
+        json={"amount": "250.00", "spent_on": "2026-09-02", "description": "Hotel"},
+    )
+    alerts = client.get("/api/alerts?open_only=true").json()
+    assert len(alerts) == 1
+    alert_id = alerts[0]["id"]
+    assert alerts[0]["acknowledged_at"] is None
+
+    ack_res = client.patch(f"/api/alerts/{alert_id}/acknowledge")
+    assert ack_res.status_code == 200
+    assert ack_res.json()["acknowledged_at"] is not None
+
+    assert client.get("/api/alerts?open_only=true").json() == []
+    assert len(client.get("/api/alerts").json()) == 1
