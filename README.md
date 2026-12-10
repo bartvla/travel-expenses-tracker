@@ -375,6 +375,77 @@ Trzeci ekran frontendu, przycisk **Alerty** w pasku górnym (z liczbą otwartych
 
 `backend/reset_db.py` i usługa `init` sprawdzają regułę na danych startowych, więc ekran alertów nie jest pusty od razu — alerty nie są wpisane na sztywno.
 
+## Cache i skalowanie
+
+Backend jest bezstanowy — stan sesji nie jest przechowywany w pamięci procesu, dzięki czemu można uruchomić wiele jego replik bez utraty spójności danych.
+
+### Cache listy podróży (Redis)
+
+Endpoint `GET /api/trips` buforuje zserializowaną listę podróży w Redisie (`redis:7-alpine`) pod kluczem `trips:all` z czasem wygaśnięcia **60 sekund** (`backend/routers/trips.py`).
+
+| Operacja | Zachowanie cache |
+|---|---|
+| `GET /api/trips` (trafienie) | Zwraca dane bezpośrednio z Redisa bez odpytywania PostgreSQL |
+| `GET /api/trips` (pudło) | Pobiera dane z bazy, zapisuje w Redisie na 60 s i zwraca odpowiedź |
+| `POST`, `PUT`, `DELETE` na `/api/trips` | Usuwa klucz `trips:all`, dzięki czemu kolejne pobranie odświeża listę |
+
+### Reverse proxy i skalowanie replik
+
+Ruch z zewnątrz trafia do kontenera `frontend` (Nginx), który serwuje aplikację React i przekazuje żądania `/api/` do usługi `backend:8000` (`frontend/nginx.conf`).
+
+Uruchomienie kilku instancji backendu:
+
+```sh
+docker compose up -d --scale backend=3
+```
+
+- **Nginx (`frontend/nginx.conf`):** korzysta z wbudowanego resolvera DNS Dockera (`resolver 127.0.0.11 valid=5s`) oraz zmiennej `set $backend http://backend:8000`, dzięki czemu przy każdym wygaśnięciu wpisu DNS odświeża listę adresów IP i rozdziela ruch między wszystkie działające repliki backendu.
+- **Prometheus (`monitoring/prometheus/prometheus.yml`):** wykrywa wszystkie repliki przez `dns_sd_configs` zamiast statycznego adresu i zbiera metryki `/metrics` z każdej instancji osobno.
+- **Inicjalizacja bazy (`init`):** schemat i dane startowe tworzy jednorazowy kontener `init` przed startem replik backendu, co eliminuje wyścig przy tworzeniu tabel i typów `ENUM`.
+
+Wygenerowanie ruchu testowego do weryfikacji rozkładu obciążenia w logach (`docker compose logs -f backend`) oraz na wykresie RPS w Grafanie:
+
+```sh
+for i in $(seq 1 200); do curl -s -o /dev/null localhost:8080/api/trips; sleep 0.3; done
+```
+
+### Testy
+
+Automatyczne testy endpointów API (`pytest`) uruchamia się jedną komendą w działającym kontenerze backendu:
+
+```sh
+docker compose exec backend pytest -v
+```
+
+Plik `backend/test_api.py` izoluje testy od środowiska produkcyjnego:
+
+- podmienia silnik SQLAlchemy na bazę **SQLite w pamięci RAM** (`sqlite:///:memory:`) z włączoną obsługą kluczy obcych (`PRAGMA foreign_keys=ON`),
+- zastępuje połączenie z Redisem lekką zaślepką `FakeRedis`,
+- przed każdym testem odtwarza czyste tabele (`autouse=True`).
+
+Suita zawiera 9 zestawów testowych pokrywających wszystkie 14 endpointów API (przypadki sukcesu `200`/`201`, błędy `404` oraz walidację `422`), kaskadowe usuwanie rekordów, rejestrowanie historii zmian (`create`, `update`, `delete`) oraz regułę wykroczenia poza budżet i potwierdzania alertów.
+
+## Wykorzystanie AI
+
+W trakcie realizacji projektu korzystano pomocniczo z modelu językowego **Claude** (oraz narzędzi AI do wsparcia programistycznego). AI zostało wykorzystane w następujących obszarach:
+
+- **Wizualizacja architektury:** przygotowanie diagramu przedstawiającego kontenery oraz przepływ ruchu w sieciach Docker Compose (`docs/architektura.png`).
+- **Dokumentacja projektu:** zredagowanie oraz sformatowanie większości pliku `README.md` w spójny i czytelny sposób.
+- **Pogłębienie wiedzy technicznej:** wyjaśnianie i weryfikacja mechanizmów działania poszczególnych komponentów (m.in. konfiguracji sieci w Compose, cache'owania w Redisie, provisioningu Grafany oraz izolacji testów w `pytest`).
+- **Wspomagana implementacja kodu i testów:** na bazie samodzielnie zaprojektowanej logiki i architektury tworzone były pierwsze wersje fragmentów kodu (w tym zestawu testów automatycznych w `backend/test_api.py`), które następnie były ręcznie analizowane, dostosowywane, testowane i integrowane z resztą aplikacji.
+
+### Zasady korzystania z AI
+
+1. **Brak bezmyślnego kopiowania kodu** — każdy wygenerowany fragment był weryfikowany pod kątem działania, bezpieczeństwa i zgodności z resztą systemu przed włączeniem do repozytorium.
+2. **Podział odpowiedzialności** — za architekturę, logikę biznesową, model danych oraz decyzje projektowe odpowiada autor projektu; AI pełniło wyłącznie rolę wsparcia przy wdrożeniu technicznym i redakcji.
+3. **Narzędzie do nauki i diagnostyki** — modele AI służyły do szybszego zrozumienia używanych narzędzi i analizy błędów konfiguracyjnych, a nie do zastąpienia samodzielnej pracy.
+
+### Cel wykorzystania
+
+Głównym celem włączenia narzędzi AI do procesu wytwórczego było przyspieszenie pracy nad powtarzalnymi elementami kodu (*boilerplate*), testami jednostkowymi oraz dokumentacją. Pozwoliło to sprawnie zintegrować rozbudowany stos technologiczny (FastAPI, React, PostgreSQL, Redis, Nginx, Prometheus, Grafana) w ograniczonym czasie semestralnym, przy jednoczesnym zachowaniu pełnej kontroli nad jakością i działaniem aplikacji.
+
+###  Spis wymagań dotyczących projektu:
+
 ## wymagania dot. backendu (ujawniane KM1):
 
 - min. 4 endpointy
