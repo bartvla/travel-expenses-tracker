@@ -2,6 +2,28 @@
 
 Aplikacja do śledzenia wydatków z podróży: frontend (React) + backend (FastAPI) + baza danych w kontenerze.
 
+## Architektura
+
+![Kontenery i sieci docker compose](docs/architektura.png)
+
+Aplikacja składa się z siedmiu kontenerów połączonych trzema sieciami compose. Backend jest jedynym kontenerem, który należy do wszystkich trzech sieci. Na hosta wystawione są tylko porty 8080 (aplikacja), 9090 (Prometheus) i 3000 (Grafana).
+
+| Sieć | Kontenery | Rola |
+|---|---|---|
+| `frontend-net` | frontend, backend | nginx przekazuje żądania `/api/*` do backendu |
+| `backend-net` (`internal: true`) | backend, db, redis, init | baza i cache, bez wyjścia do internetu i bez portów na hoście |
+| `monitoring-net` | backend, prometheus, grafana | Prometheus odpytuje `/metrics`, Grafana czyta dane z Prometheusa |
+
+| Kontener | Obraz | Zadanie |
+|---|---|---|
+| `frontend` | build `./frontend` (nginx) | serwuje zbudowany React i jest proxy do API |
+| `backend` | build `./backend` (FastAPI) | REST API, historia zmian, reguła alertów, metryki |
+| `db` | `postgres:17` | trwałe dane (wolumen `data`) |
+| `redis` | `redis:7-alpine` | cache listy podróży (60 s) |
+| `init` | build `./backend` | jednorazowo tworzy tabele i dane startowe, potem kończy pracę |
+| `prometheus` | `prom/prometheus` | co 10 s zbiera metryki z backendu |
+| `grafana` | `grafana/grafana` | dashboard z metrykami, konfigurowany przez provisioning |
+
 ## Wymagania
 
 - Docker z wtyczką Compose — wystarcza do uruchomienia całej aplikacji.
